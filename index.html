@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#8FD6F2"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="رياضيات"><title>رياضيات</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<style id="gatecss">*{box-sizing:border-box}body{margin:0}.lk{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:16px;background:linear-gradient(#8FD6F2,#E4F6F3);font-family:Tajawal,"Noto Sans Arabic","Segoe UI",Tahoma,sans-serif;color:#2B3A42;line-height:1.6}.lk form{background:#fff;border-radius:28px;padding:26px;width:min(380px,100%);display:grid;gap:14px;justify-items:center;text-align:center}.lk img{width:104px;height:104px;border-radius:26px}.lk h1{font-size:26px;margin:0;line-height:1.4}.lk p{margin:0;min-height:1.6em}.lk input{width:100%;font:inherit;font-size:20px;text-align:center;padding:10px;border:3px solid #D5C9AE;border-radius:14px;direction:ltr}.lk button{font:inherit;font-size:20px;font-weight:700;background:#B8422F;color:#fff;border:0;border-radius:18px;padding:10px 34px}.lk button:disabled{opacity:.5}.lk progress{width:100%;height:14px;accent-color:#1F9E97}.lk [hidden]{display:none}</style></head>
+<body><div id="app"><div class="lk"><form id="f"><img src="icon-192.png" alt=""><h1>رياضيات</h1><input type="text" name="username" value="math" autocomplete="username" hidden><input id="pw" type="password" autocomplete="current-password" placeholder="كلمة السر" aria-label="كلمة السر" hidden><button id="go" hidden>دخول</button><progress id="pr" max="1" value="0" hidden></progress><p id="m" role="status">لحظة من فضلك…</p></form></div></div>
+<script>
+(function () {
+  'use strict';
+  const $ = i => document.getElementById(i), msg = t => { $('m').textContent = t; }, STORE = 'math-content', U = n => new URL(n, location.href).href;
+  const un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  if (!(window.crypto && crypto.subtle && window.caches && window.indexedDB)) return msg('افتح الرابط في متصفح Chrome أو Safari حديث، في نافذة عادية.');
+  if (!(window.CSS && CSS.supports('color', 'color-mix(in srgb, red, blue)'))) return msg('حدّث المتصفح من المتجر، ثم افتح الرابط مرة أخرى.');
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+
+  // the unlocked key stays on this device in a form that cannot be exported
+  const db = () => new Promise((ok, no) => { const r = indexedDB.open('math-key', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  const getKey = async () => { try { const d = await db(); return await new Promise(ok => { const r = d.transaction('k').objectStore('k').get('key'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); }); } catch (e) { return null; } };
+  const putKey = async k => { try { const d = await db(); d.transaction('k', 'readwrite').objectStore('k').put(k, 'key'); } catch (e) { } };
+
+  const net = async n => { const c = new AbortController(), t = setTimeout(() => c.abort(), 8000); try { const r = await fetch(U(n), { cache: 'no-store', signal: c.signal }); if (!r.ok) throw Error(r.status); return await r.json(); } finally { clearTimeout(t); } };
+  const partUrl = (m, i) => U('p' + i + '.bin') + '?v=' + m.v;
+  const active = async () => { const c = await caches.open(STORE), r = await c.match(U('active')); return r ? r.json() : null; };
+  async function download(m, show) { // keeps finished parts, so a broken connection can continue later
+    const c = await caches.open(STORE); let done = 0;
+    for (let i = 0; i < m.parts.length; i++) {
+      const u = partUrl(m, i), hit = await c.match(u); if (hit) { done += m.parts[i]; show(done / m.size); continue; }
+      const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw Error('part'); const rd = r.body.getReader(), bits = []; let got = 0;
+      for (;;) { const { done: end, value } = await rd.read(); if (end) break; bits.push(value); got += value.length; show((done + got) / m.size); }
+      if (got !== m.parts[i]) throw Error('size'); await c.put(u, new Response(new Blob(bits))); done += got;
+    }
+  }
+  async function read(m) { const c = await caches.open(STORE), all = new Uint8Array(m.size); let o = 0; for (let i = 0; i < m.parts.length; i++) { const r = await c.match(partUrl(m, i)); if (!r) throw Error('missing'); const b = new Uint8Array(await r.arrayBuffer()); all.set(b, o); o += b.length; } return all; }
+  const open = async (m, k) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: un64(m.iv), additionalData: new TextEncoder().encode(m.v) }, k, await read(m));
+  async function settle(m) { const c = await caches.open(STORE); await c.put(U('active'), new Response(JSON.stringify(m))); for (const r of await c.keys()) if (/\.bin\?v=/.test(r.url) && !r.url.endsWith('?v=' + m.v)) await c.delete(r); }
+  async function forget(m) { const c = await caches.open(STORE); for (let i = 0; i < m.parts.length; i++) await c.delete(partUrl(m, i)); }
+
+  async function unlock(pw) {
+    const w = await net('key.json'), base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw.normalize('NFKC').trim()), 'PBKDF2', false, ['deriveKey']);
+    const kek = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: un64(w.salt), iterations: w.n }, base, { name: 'AES-GCM', length: 256 }, false, ['unwrapKey']);
+    return crypto.subtle.unwrapKey('raw', un64(w.key), kek, { name: 'AES-GCM', iv: un64(w.iv) }, { name: 'AES-GCM' }, false, ['decrypt']);
+  }
+  function askPassword(note) {
+    $('pr').hidden = true; $('pw').hidden = $('go').hidden = false; msg(note || 'اكتب كلمة السر للدخول.');
+    return new Promise(ok => {
+      $('f').onsubmit = async e => {
+        e.preventDefault(); if (!$('pw').value) return; $('go').disabled = true; msg('أتحقق من كلمة السر…');
+        try { const k = await unlock($('pw').value); $('pw').value = ''; $('pw').hidden = $('go').hidden = true; $('go').disabled = false; $('f').onsubmit = z => z.preventDefault(); ok(k); }
+        catch (x) { $('go').disabled = false; $('pw').select(); msg(x && x.name === 'OperationError' ? 'كلمة السر غير صحيحة.' : 'تعذّر الاتصال. تأكد من الإنترنت ثم حاول مرة أخرى.'); }
+      };
+    });
+  }
+  function start(buf) {
+    const n = new DataView(buf).getUint32(0), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))), at = 4 + n, T = { img: 'image/jpeg', audio: 'audio/mpeg', page: 'image/webp' }, made = {};
+    window.DATA = h.data; window.ASSET = (k, i) => { const d = h.data[k][i]; if (!d) return ''; return made[k + i] = made[k + i] || URL.createObjectURL(new Blob([new Uint8Array(buf, at + d[0], d[1])], { type: T[k] })); };
+    $('gatecss').remove(); document.getElementById('app').replaceChildren(); const s = document.createElement('style'); s.textContent = h.css; document.head.append(s); document.title = h.title;
+    h.js.forEach(t => { const j = document.createElement('script'); j.textContent = t; document.body.append(j); });
+  }
+  const bar = v => { $('pr').hidden = false; $('pr').value = v; msg('أحضّر التطبيق لأول مرة… ' + Math.round(v * 100) + '%'); };
+
+  async function main() {
+    let k = await getKey(); const old = await active().catch(() => null);
+    if (k && old) try { // opens at once, then fetches any new version for the next visit
+      start(await open(old, k)); net('meta.json').then(async m => { if (m.v === old.v) return; await download(m, () => { }); try { await open(m, k); await settle(m); } catch (e) { if (m.kid !== old.kid) await settle(m); else await forget(m); } }).catch(() => { }); return;
+    } catch (e) { k = null; }
+    if (!k) k = await askPassword();
+    for (;;) try {
+      const m = await net('meta.json'); await download(m, bar); msg('أفتح التطبيق…'); let b;
+      try { b = await open(m, k); } catch (e) { if (e.name !== 'OperationError') throw e; await forget(m); throw Error('changed'); }
+      await settle(m); await putKey(k); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); start(b); return;
+    } catch (e) {
+      $('pr').hidden = true; msg(e.message === 'changed' ? 'الملفات على الموقع غير مكتملة أو قيد التحديث. انتظر دقائق ثم حاول.' : 'انقطع الاتصال. سأكمل من حيث توقفت.');
+      $('go').hidden = false; $('go').textContent = 'حاول مرة أخرى'; await new Promise(ok => { $('f').onsubmit = z => { z.preventDefault(); ok(); }; }); $('go').hidden = true; $('go').textContent = 'دخول';
+    }
+  }
+  main();
+})();
+</script></body></html>
